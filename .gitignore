@@ -15,3 +15,7 @@ backups/
 
 node_modules/
 .DS_Store
+
+# Python wheels: `pip download` run from inside the tree once swept 66 MB of
+# binaries into tools/render and a blanket `git add -A` committed them.
+*.whl
