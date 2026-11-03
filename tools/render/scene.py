@@ -529,6 +529,23 @@ object { Palm(-3.2, PALM_A, 4.3, 0.18, 2) }
 object { Palm(PALM_BX, PALM_B, 3.7, -0.12, 9) }
 
 // clipped hedge along the boundary, so the ground is not an empty sand plane
+#declare T_Slat = texture {
+  pigment { rgb <0.663,0.561,0.416> }
+  normal { bumps 0.22 scale 0.012 }
+  finish { diffuse 0.46 specular 0.26 roughness 0.012
+           reflection { 0.018 } conserve_energy ambient 0 }
+}
+#declare T_SlatGap = texture {
+  pigment { rgb <0.118,0.094,0.070> }
+  finish { diffuse 0.22 specular 0.05 ambient 0 }
+}
+#declare T_StoneWall = texture {
+  pigment { granite scale 0.42
+    color_map { [0.00 rgb <0.566,0.540,0.492>][0.45 rgb <0.648,0.624,0.578>]
+                [1.00 rgb <0.508,0.484,0.440>] } }
+  normal { granite 0.34 scale 0.26 }
+  finish { diffuse 0.52 specular 0.16 roughness 0.035 ambient 0 }
+}
 #declare T_Hedge = texture { pigment { rgb <0.150,0.206,0.122> }
   normal { bumps 0.75 scale 0.09 } finish { diffuse 0.56 ambient 0 } }
 object { box { <-4.0, 0, HEDGE_N0>, <PLOT_W4, 0.95, HEDGE_N1> } texture { T_Hedge } }
@@ -631,7 +648,70 @@ def emit(level, cam, out_path, rad=""):
 
     # floor slab and ceiling
     L.append(f"object {{ {box(-0.3, -0.3, W + 0.6, D + 0.6, -0.18, 0.004)} texture {{ T_Floor }} }}")
-    L.append(f"object {{ {box(-0.3, -0.3, W + 0.6, D + 0.6, CEIL, CEIL + 0.22)} texture {{ T_Ceiling }} }}")
+    # ceiling. A single flat slab is what a contractor pours when nobody
+    # designed the ceiling; the scheme steps it, and the slot left at the
+    # inner edge of the dropped band hides the LED that washes the soffit
+    # above. That concealed line is the clearest signal in a photograph that
+    # a room was designed rather than merely built.
+    ceiling = G[level].get("ceiling") or []
+    if ceiling:
+        L.append(f"object {{ {box(-0.3, -0.3, W + 0.6, D + 0.6, CEIL, CEIL + 0.22)} "
+                 f"texture {{ T_Ceiling }} }}")
+        for c in ceiling:
+            if not c.get("designed"):
+                continue
+            b, sl, dr = c["band"], c["slot"], c["drop"]
+            cx, cy, cw, cd = c["x"], c["y"], c["w"], c["h"]
+            # the dropped band, as a frame with the centre field cut out
+            outer = box(cx, cy, cw, cd, CEIL - dr, CEIL)
+            inner = box(cx + b, cy + b, cw - 2 * b, cd - 2 * b,
+                        CEIL - dr - 0.02, CEIL + 0.02)
+            L.append(f"difference {{ {outer} {inner} texture {{ T_Ceiling }} }}")
+            # the open slot: a shallow reveal on the band's inner face
+            rev = box(cx + b - sl, cy + b - sl, cw - 2 * (b - sl), cd - 2 * (b - sl),
+                      CEIL - dr, CEIL - dr + 0.015)
+            revin = box(cx + b, cy + b, cw - 2 * b, cd - 2 * b,
+                        CEIL - dr - 0.02, CEIL - dr + 0.04)
+            L.append(f"difference {{ {rev} {revin} texture {{ T_White }} }}")
+            # the strip itself, tucked in the slot and aimed up the soffit
+            for ax, ay, aw, ad in (
+                    (cx + b - sl, cy + b - sl, cw - 2 * (b - sl), sl * 0.8),
+                    (cx + b - sl, cy + cd - b, cw - 2 * (b - sl), sl * 0.8),
+                    (cx + b - sl, cy + b, sl * 0.8, cd - 2 * b),
+                    (cx + cw - b, cy + b, sl * 0.8, cd - 2 * b)):
+                if aw <= 0.01 or ad <= 0.01:
+                    continue
+                L.append(f"light_source {{ <{ax + aw / 2:.3f},{CEIL - dr + 0.05:.3f},"
+                         f"{ay + ad / 2:.3f}> color rgb <3.60,2.98,2.05>\n"
+                         f"  area_light <{max(aw, 0.02):.3f},0,0>, <0,0,{max(ad, 0.02):.3f}>, "
+                         f"5, 5 adaptive 1 }}")
+    else:
+        L.append(f"object {{ {box(-0.3, -0.3, W + 0.6, D + 0.6, CEIL, CEIL + 0.22)} "
+                 f"texture {{ T_Ceiling }} }}")
+
+    # feature walls: one wall per room that carries the scheme
+    for fw in (G[level].get("features") or []):
+        if fw["kind"] == "slat":
+            horiz = fw["w"] >= fw["d"]
+            run = fw["w"] if horiz else fw["d"]
+            L.append(f"object {{ {box(fw['x'], fw['y'], fw['w'], fw['d'], fw['z0'], fw['z1'])} "
+                     f"texture {{ T_SlatGap }} }}")
+            pitch, bat = 0.075, 0.046
+            n = max(3, int(run / pitch))
+            for i in range(n):
+                t0 = i * pitch + (pitch - bat) / 2
+                if t0 + bat > run:
+                    break
+                if horiz:
+                    g2 = box(fw["x"] + t0, fw["y"] - 0.022, bat, fw["d"] + 0.022,
+                             fw["z0"], fw["z1"])
+                else:
+                    g2 = box(fw["x"] - 0.022, fw["y"] + t0, fw["w"] + 0.022, bat,
+                             fw["z0"], fw["z1"])
+                L.append(f"object {{ {g2} texture {{ T_Slat }} }}")
+        else:
+            L.append(f"object {{ {box(fw['x'] - 0.012, fw['y'] - 0.012, fw['w'] + 0.024, fw['d'] + 0.024, fw['z0'], fw['z1'])} "
+                     f"texture {{ T_StoneWall }} }}")
 
     # wall system with door and window voids cut out
     runs = "\n    ".join(f"object {{ {box(x, y, w, d, 0, CEIL)} }}" for x, y, w, d in wall_runs(level))

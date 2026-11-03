@@ -1109,23 +1109,34 @@ function ceilingScheme(level, W, D, ceilH) {
 function featureWalls(level, W, D, ceilH) {
   var out = [];
   villaRooms(level, W, D).forEach(function (r) {
-    var spec = null;
-    if (r.type === "majlis")        { spec = { side: "s", kind: "slat",  code: "FW-01" }; }
-    else if (r.type === "living")   { spec = { side: "n", kind: "stone", code: "FW-02" }; }
-    else if (r.type === "bed_master") { spec = { side: "n", kind: "slat", code: "FW-01" }; }
-    else if (r.type === "bed")      { spec = { side: "n", kind: "slat",  code: "FW-01" }; }
-    else if (r.type === "dining")   { spec = { side: "w", kind: "slat",  code: "FW-01" }; }
-    if (!spec) { return; }
-    // keep the panel clear of any window on that wall
-    var blocked = (r.win || []).some(function (w) { return w.side === spec.side; });
-    if (blocked) { return; }
+    var kind = null;
+    if (r.type === "majlis" || r.type === "bed_master" || r.type === "bed" ||
+        r.type === "dining") { kind = "slat"; }
+    else if (r.type === "living") { kind = "stone"; }
+    if (!kind) { return; }
+
+    // Put the panel on a wall that is free and that the room is actually
+    // looked at. Hardcoding a side put the majlis panel behind the camera,
+    // which is a wall nobody sees: pick the longest side carrying neither a
+    // window nor the door instead.
+    var busy = {};
+    (r.win || []).forEach(function (w) { busy[w.side] = true; });
+    if (r.door) { busy[r.door.side] = true; }
+    var best = null, bestRun = 0;
+    ["n", "s", "w", "e"].forEach(function (side) {
+      if (busy[side]) { return; }
+      var run = (side === "n" || side === "s") ? r.w : r.h;
+      if (run > bestRun) { bestRun = run; best = side; }
+    });
+    if (!best) { return; }
+
     var t = 0.04, inset = 0.30, top = Math.min(ceilH - 0.32, 2.55);
-    var o = { key: r.key, kind: spec.kind, code: spec.code, side: spec.side,
-              z0: 0.10, z1: top };
-    if (spec.side === "n")      { o.x = r.x + inset; o.y = r.y;             o.w = r.w - 2 * inset; o.d = t; }
-    else if (spec.side === "s") { o.x = r.x + inset; o.y = r.y + r.h - t;   o.w = r.w - 2 * inset; o.d = t; }
-    else if (spec.side === "w") { o.x = r.x;         o.y = r.y + inset;     o.w = t;               o.d = r.h - 2 * inset; }
-    else                        { o.x = r.x + r.w - t; o.y = r.y + inset;   o.w = t;               o.d = r.h - 2 * inset; }
+    var o = { key: r.key, kind: kind, code: kind === "slat" ? "FW-01" : "FW-02",
+              side: best, z0: 0.10, z1: top };
+    if (best === "n")      { o.x = r.x + inset;       o.y = r.y;             o.w = r.w - 2 * inset; o.d = t; }
+    else if (best === "s") { o.x = r.x + inset;       o.y = r.y + r.h - t;   o.w = r.w - 2 * inset; o.d = t; }
+    else if (best === "w") { o.x = r.x;               o.y = r.y + inset;     o.w = t;               o.d = r.h - 2 * inset; }
+    else                   { o.x = r.x + r.w - t;     o.y = r.y + inset;     o.w = t;               o.d = r.h - 2 * inset; }
     if (Math.max(o.w, o.d) < 1.2) { return; }      // too narrow to read
     out.push(o);
   });

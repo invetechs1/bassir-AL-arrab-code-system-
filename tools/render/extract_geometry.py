@@ -54,16 +54,20 @@ def main():
         pg.wait_for_timeout(350)
         data = pg.evaluate("""() => {
           var g = geom();
+          var ch = g.fh - slabThickness(g);
           function lvl(n){ return { rooms: villaRooms(n, g.bw, g.bd),
-                                    furn: villaFurnitureSolids(n, g.bw, g.bd) }; }
+                                    furn: villaFurnitureSolids(n, g.bw, g.bd),
+                                    ceiling: ceilingScheme(n, g.bw, g.bd, ch),
+                                    features: featureWalls(n, g.bw, g.bd, ch) }; }
           return { W: g.bw, D: g.bd, fh: g.fh, floors: g.floors, slab: slabThickness(g),
-                   wallExt: WALL_EXT, wallInt: WALL_INT, doorW: DOOR_W,
+                   ceilH: ch, wallExt: WALL_EXT, wallInt: WALL_INT, doorW: DOOR_W,
                    ground: lvl("ground"), first: lvl("first") };
         }""")
         b.close()
     json.dump(data, open(args.out, "w"), ensure_ascii=False, indent=1)
     print(f"{args.out}: {data['W']} x {data['D']} m, "
-          f"{len(data['ground']['rooms'])} + {len(data['first']['rooms'])} rooms")
+          f"{len(data['ground']['rooms'])} + {len(data['first']['rooms'])} rooms, "
+          f"{len(data['ground']['features']) + len(data['first']['features'])} feature walls")
 
 
 if __name__ == "__main__":
