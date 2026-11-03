@@ -258,7 +258,7 @@ DRAW.dimV = function (y1, y2, x, label, flag) {
 
 /* ============================ sheet chrome ============================ */
 
-var SHEETS = ["site", "ground", "typical", "interior", "interior2", "iso", "iso2", "finishes", "elevation", "section", "parking", "roof"];
+var SHEETS = ["site", "ground", "typical", "interior", "interior2", "rcp", "rcp2", "intelev", "board", "iso", "iso2", "finishes", "elevation", "section", "parking", "roof"];
 
 function sheetMeta(key) {
   var M = {
@@ -269,6 +269,10 @@ function sheetMeta(key) {
       : [t("مخطط الدور المتكرر", "Typical Floor Plan"), "A-103"],
     interior: [t("التصميم الداخلي والفرش — الأرضي", "Interior and Furniture — Ground"), "A-106"],
     interior2: [t("التصميم الداخلي والفرش — الأول", "Interior and Furniture — First"), "A-107"],
+    rcp: [t("مخطط السقف المعكوس — الأرضي", "Reflected Ceiling Plan — Ground"), "A-111"],
+    rcp2: [t("مخطط السقف المعكوس — الأول", "Reflected Ceiling Plan — First"), "A-112"],
+    intelev: [t("الواجهات الداخلية", "Internal Elevations"), "A-113"],
+    board: [t("لوحة الخامات والتشطيبات", "Material and Finish Board"), "A-114"],
     finishes: [t("جدول تشطيبات الغرف", "Room Finishes Schedule"), "A-108"],
     iso: [t("منظور مجسم — الدور الأرضي", "Axonometric — Ground Floor"), "A-109"],
     iso2: [t("منظور مجسم — الدور الأول", "Axonometric — First Floor"), "A-110"],
@@ -282,9 +286,10 @@ function sheetMeta(key) {
 
 function contentSize(key, g) {
   if (key === "elevation" || key === "section") { return { w: g.bw + 8, h: g.height + 6 }; }
-  if (key === "finishes") { return { w: 100, h: 70 }; }
+  if (key === "finishes" || key === "intelev" || key === "board") { return { w: 100, h: 70 }; }
   if (key === "iso" || key === "iso2") { return isoSize(g); }
-  if (key === "ground" || key === "typical" || key === "interior" || key === "interior2") {
+  if (key === "ground" || key === "typical" || key === "interior" || key === "interior2" ||
+      key === "rcp" || key === "rcp2") {
     var pd = planPad(g);
     return { w: g.bw + 2 * pd, h: g.bd + 2 * pd };
   }
@@ -1043,6 +1048,90 @@ function villaWalls(level, W, D) {
 }
 
 /* Furniture as solids, mirroring the plan symbols. */
+/* ---------------- ceiling design (shared by the RCP and the 3D) ----------
+ * A flat soffit with a downlight in the middle is what a contractor builds
+ * when nobody designed the ceiling. A designed one steps: a dropped band
+ * round the perimeter, a slot left open at its inner edge, and an LED strip
+ * hidden in the slot washing the upper surface. That concealed line is the
+ * single clearest signal in a photograph that somebody designed the room.
+ *
+ * Returns, per room, the rectangles in metres and the fittings, so the
+ * reflected ceiling plan and the renderer describe one ceiling.
+ */
+function ceilingScheme(level, W, D, ceilH) {
+  var out = [];
+  villaRooms(level, W, D).forEach(function (r) {
+    var span = Math.min(r.w, r.h);
+    // service rooms get a plain soffit; it is not worth dropping a 2.8 m WC
+    var designed = span >= 2.9 && r.type !== "wc" && r.type !== "stair";
+    var band = Math.min(0.70, Math.max(0.40, span * 0.11));   // dropped band
+    var slot = 0.10;                                          // open cove slot
+    var drop = (r.type === "majlis" || r.type === "living") ? 0.28 : 0.22;
+    var e = {
+      key: r.key, type: r.type, ar: r.ar, en: r.en,
+      x: r.x, y: r.y, w: r.w, h: r.h,
+      designed: designed, ceilH: ceilH,
+      band: band, slot: slot, drop: drop,
+      soffit: ceilH - drop,            // underside of the dropped band
+      fittings: []
+    };
+    // downlights sit in the dropped band, spaced along its centre line
+    if (designed) {
+      var mid = band / 2;
+      var per = 1.9;                                     // spacing on centre
+      var nx = Math.max(2, Math.round((r.w - 2 * band) / per));
+      var ny = Math.max(2, Math.round((r.h - 2 * band) / per));
+      var i;
+      for (i = 0; i <= nx; i++) {
+        var px = r.x + band + (r.w - 2 * band) * i / nx;
+        e.fittings.push({ t: "dl", x: px, y: r.y + mid });
+        e.fittings.push({ t: "dl", x: px, y: r.y + r.h - mid });
+      }
+      for (i = 1; i < ny; i++) {
+        var py = r.y + band + (r.h - 2 * band) * i / ny;
+        e.fittings.push({ t: "dl", x: r.x + mid, y: py });
+        e.fittings.push({ t: "dl", x: r.x + r.w - mid, y: py });
+      }
+    } else {
+      e.fittings.push({ t: "dl", x: r.x + r.w / 2, y: r.y + r.h / 2 });
+    }
+    out.push(e);
+  });
+  return out;
+}
+
+/* ---------------- feature walls ------------------------------------------
+ * Every wall painted the same white is a shell, not an interior. A designer
+ * gives each room one wall that carries the scheme: slatted timber behind a
+ * bed or a majlis run, stone behind the television. One per room, on the
+ * wall the room is actually looked at from.
+ */
+function featureWalls(level, W, D, ceilH) {
+  var out = [];
+  villaRooms(level, W, D).forEach(function (r) {
+    var spec = null;
+    if (r.type === "majlis")        { spec = { side: "s", kind: "slat",  code: "FW-01" }; }
+    else if (r.type === "living")   { spec = { side: "n", kind: "stone", code: "FW-02" }; }
+    else if (r.type === "bed_master") { spec = { side: "n", kind: "slat", code: "FW-01" }; }
+    else if (r.type === "bed")      { spec = { side: "n", kind: "slat",  code: "FW-01" }; }
+    else if (r.type === "dining")   { spec = { side: "w", kind: "slat",  code: "FW-01" }; }
+    if (!spec) { return; }
+    // keep the panel clear of any window on that wall
+    var blocked = (r.win || []).some(function (w) { return w.side === spec.side; });
+    if (blocked) { return; }
+    var t = 0.04, inset = 0.30, top = Math.min(ceilH - 0.32, 2.55);
+    var o = { key: r.key, kind: spec.kind, code: spec.code, side: spec.side,
+              z0: 0.10, z1: top };
+    if (spec.side === "n")      { o.x = r.x + inset; o.y = r.y;             o.w = r.w - 2 * inset; o.d = t; }
+    else if (spec.side === "s") { o.x = r.x + inset; o.y = r.y + r.h - t;   o.w = r.w - 2 * inset; o.d = t; }
+    else if (spec.side === "w") { o.x = r.x;         o.y = r.y + inset;     o.w = t;               o.d = r.h - 2 * inset; }
+    else                        { o.x = r.x + r.w - t; o.y = r.y + inset;   o.w = t;               o.d = r.h - 2 * inset; }
+    if (Math.max(o.w, o.d) < 1.2) { return; }      // too narrow to read
+    out.push(o);
+  });
+  return out;
+}
+
 function villaFurnitureSolids(level, W, D) {
   var out = [];
   villaRooms(level, W, D).forEach(function (r) {
@@ -1304,6 +1393,10 @@ function buildSheet(key) {
     typical: function (mm) { return bodyPlan(mm, "typical"); },
     interior: function (mm) { return bodyInterior(mm, "ground"); },
     interior2: function (mm) { return bodyInterior(mm, "first"); },
+    rcp: function (mm) { return bodyRcp(mm, "ground"); },
+    rcp2: function (mm) { return bodyRcp(mm, "first"); },
+    intelev: bodyIntElev,
+    board: bodyBoard,
     finishes: bodyFinishes,
     iso: function (mm) { return bodyIso(mm, "ground"); },
     iso2: function (mm) { return bodyIso(mm, "first"); },
@@ -1313,7 +1406,8 @@ function buildSheet(key) {
   return '<svg viewBox="0 0 ' + W + " " + H + '" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="' + esc(meta[0]) + '">' +
     DRAW.rc(10, 10, W - 20, H - 20, { sw: 1.4 }) +
     DRAW.rc(18, 18, W - 36, H - 36, { sw: 0.6, stroke: THIN }) +
-    (key === "finishes" ? "" : DRAW.northArrow(W - 96, 54)) +
+    (["finishes", "intelev", "board", "elevation", "section"].indexOf(key) >= 0
+      ? "" : DRAW.northArrow(W - 96, 54)) +
     body +
     DRAW.legend(key, 34, H - TB - 150) +
     (key === "finishes" ? "" : DRAW.scaleBar(W - 300, H - TB - 34, den)) +
@@ -1447,6 +1541,250 @@ function bodyInterior(m, level) {
 }
 
 /* ---------- A-108 room finishes schedule ---------- */
+function bodyRcp(m, level) {
+  /* Reflected ceiling plan: the ceiling seen as if mirrored on the floor.
+   * It is the drawing an interior designer is judged on, because it is where
+   * the ceiling steps, the concealed cove and every fitting are committed. */
+  if (S.p.building_type !== "villa") {
+    return DRAW.tx(m.W / 2, 300, t("مخطط السقف متاح لنمط الفيلا في هذه النسخة.",
+      "The ceiling plan is available for the villa type in this release."),
+      { size: 11, anchor: "middle", rtl: true });
+  }
+  var g = m.g, X = m.X, Y = m.Y, Sc = m.S, ox = planPad(g), oy = planPad(g), out = "";
+  var lv = level === "ground" ? "ground" : "first";
+  var scheme = ceilingScheme(lv, g.bw, g.bd, g.fh - slabThickness(g));
+
+  out += DRAW.rc(X(ox), Y(oy), Sc(g.bw), Sc(g.bd), { fill: "#fff", sw: 0 });
+
+  var biggest = null, bigArea = 0;
+  scheme.forEach(function (c) {
+    if (c.designed && c.w * c.h > bigArea) { bigArea = c.w * c.h; biggest = c.key; }
+  });
+
+  scheme.forEach(function (c) {
+    var rx = X(ox + c.x), ry = Y(oy + c.y), rw = Sc(c.w), rh = Sc(c.h);
+    out += DRAW.rc(rx, ry, rw, rh, { sw: Math.max(1.1, Sc(WALL_INT)), fill: "none" });
+    if (c.designed) {
+      var b = Sc(c.band), sl = Sc(c.slot);
+      // inner edge of the dropped band
+      out += DRAW.rc(rx + b, ry + b, rw - 2 * b, rh - 2 * b,
+        { sw: 0.8, fill: "none" });
+      // the open cove slot, hatched so it reads as a void not a line
+      out += DRAW.rc(rx + b - sl, ry + b - sl, rw - 2 * (b - sl), rh - 2 * (b - sl),
+        { sw: 0.5, fill: "none", dash: "3 2" });
+      if (c.key === biggest) {
+        out += DRAW.tx(rx + rw / 2, ry + b - sl - 4,
+          "L-02  " + t("كوفة إنارة مخفية", "concealed LED cove"),
+          { size: 5.5, anchor: "middle", rtl: true, fill: AMBER });
+      }
+    }
+    c.fittings.forEach(function (f) {
+      var fx = X(ox + f.x), fy = Y(oy + f.y);
+      out += '<circle cx="' + fx.toFixed(1) + '" cy="' + fy.toFixed(1) +
+             '" r="2.6" fill="none" stroke="' + INK + '" stroke-width="0.7"/>' +
+             '<circle cx="' + fx.toFixed(1) + '" cy="' + fy.toFixed(1) +
+             '" r="0.9" fill="' + INK + '"/>';
+    });
+    out += DRAW.tx(rx + rw / 2, ry + rh / 2 - 4, c.ar,
+      { size: 6.5, anchor: "middle", rtl: true });
+    out += DRAW.tx(rx + rw / 2, ry + rh / 2 + 6,
+      (c.designed ? "+" + (c.ceilH - c.drop).toFixed(2) + " / +" + c.ceilH.toFixed(2)
+                  : "+" + c.ceilH.toFixed(2)),
+      { size: 5.5, anchor: "middle", mono: true });
+  });
+
+  // pendants over the low tables, which the RCP must also coordinate
+  villaFurnitureSolids(lv, g.bw, g.bd).forEach(function (b) {
+    if (b.kind !== "wood" || b.h > 0.8 || b.w < 0.55 || b.d < 0.4) { return; }
+    var px = X(ox + b.x + b.w / 2), py = Y(oy + b.y + b.d / 2);
+    out += '<circle cx="' + px.toFixed(1) + '" cy="' + py.toFixed(1) +
+           '" r="5" fill="none" stroke="' + AMBER + '" stroke-width="0.9"/>' +
+           '<path d="M' + (px - 7) + " " + py + "L" + (px + 7) + " " + py +
+           "M" + px + " " + (py - 7) + "L" + px + " " + (py + 7) +
+           '" stroke="' + AMBER + '" stroke-width="0.5"/>';
+  });
+
+  out += DRAW.rc(X(ox), Y(oy), Sc(g.bw), Sc(g.bd),
+    { sw: Math.max(2, Sc(WALL_EXT)), fill: "none" });
+
+  // legend
+  var lx = X(ox), ly = Y(oy + g.bd) + 26;
+  out += DRAW.tx(lx, ly, t("مفتاح الإنارة", "LIGHTING KEY"), { size: 7, weight: 600, rtl: true });
+  var items = [
+    ["dl", t("سبوت مدفون ٧ واط ٣٠٠٠ك", "Recessed downlight 7W 3000K"), "L-01"],
+    ["cove", t("شريط LED مخفي ٩ واط/م ٣٠٠٠ك", "Concealed LED strip 9W/m 3000K"), "L-02"],
+    ["pend", t("معلّقة فوق الطاولة", "Pendant over table"), "L-03"]
+  ];
+  items.forEach(function (it, i) {
+    var yy = ly + 13 + i * 11, sx = lx + 7;
+    if (it[0] === "dl") {
+      out += '<circle cx="' + sx + '" cy="' + (yy - 2) + '" r="2.6" fill="none" stroke="' + INK + '" stroke-width="0.7"/>' +
+             '<circle cx="' + sx + '" cy="' + (yy - 2) + '" r="0.9" fill="' + INK + '"/>';
+    } else if (it[0] === "cove") {
+      out += '<path d="M' + (sx - 4) + " " + (yy - 2) + "L" + (sx + 4) + " " + (yy - 2) +
+             '" stroke="' + AMBER + '" stroke-width="1" stroke-dasharray="3 2"/>';
+    } else {
+      out += '<circle cx="' + sx + '" cy="' + (yy - 2) + '" r="3.4" fill="none" stroke="' + AMBER + '" stroke-width="0.9"/>';
+    }
+    out += DRAW.tx(lx + 16, yy, it[2] + "  " + it[1], { size: 6, rtl: true });
+  });
+  out += DRAW.tx(lx, ly + 13 + items.length * 11 + 8,
+    t("المناسيب من وجه البلاط النهائي. تُثبّت مواقع الوحدات على الطبيعة قبل التنفيذ.",
+      "Levels from finished floor. Fitting positions to be set out on site before installation."),
+    { size: 5.5, rtl: true });
+  return out;
+}
+
+function bodyIntElev(m) {
+  /* Internal elevations. A plan says where things sit; an elevation says what
+   * a wall actually looks like - how high the joinery runs, where the feature
+   * panel stops, what the finish is. Without them the contractor guesses. */
+  if (S.p.building_type !== "villa") {
+    return DRAW.tx(m.W / 2, 300, t("الواجهات الداخلية متاحة لنمط الفيلا في هذه النسخة.",
+      "Internal elevations are available for the villa type in this release."),
+      { size: 11, anchor: "middle", rtl: true });
+  }
+  var g = m.g, W = m.W, out = "";
+  var ceilH = g.fh - slabThickness(g);
+  var picks = [];
+  ["ground", "first"].forEach(function (lv) {
+    var feats = featureWalls(lv, g.bw, g.bd, ceilH);
+    var byKey = {};
+    feats.forEach(function (f) { byKey[f.key] = f; });
+    villaRooms(lv, g.bw, g.bd).forEach(function (r) {
+      if (!byKey[r.key]) { return; }
+      picks.push({ r: r, f: byKey[r.key], lv: lv });
+    });
+  });
+  picks = picks.slice(0, 4);
+  if (!picks.length) {
+    return DRAW.tx(W / 2, 300, t("لا توجد جدران مميزة في هذا التوزيع.",
+      "This layout has no feature walls."), { size: 11, anchor: "middle", rtl: true });
+  }
+
+  var cols = 2, cw = (W - 120) / cols, chH = 250;
+  picks.forEach(function (pk, i) {
+    var cx = 60 + (i % cols) * cw, cy = 120 + Math.floor(i / cols) * chH;
+    var runM = (pk.f.side === "n" || pk.f.side === "s") ? pk.r.w : pk.r.h;
+    var sc = Math.min((cw - 90) / runM, 150 / ceilH);
+    var ew = runM * sc, eh = ceilH * sc, bx = cx + 40, by = cy + 30;
+
+    // the wall, floor line and ceiling line
+    out += DRAW.rc(bx, by, ew, eh, { sw: 1.3, fill: "#fff" });
+    out += DRAW.ln(bx - 18, by + eh, bx + ew + 18, by + eh, 1.8);
+
+    // the dropped ceiling band and its cove slot, seen in section at the top
+    var dropPx = pk.r.type === "majlis" || pk.r.type === "living" ? 0.28 : 0.22;
+    out += DRAW.rc(bx, by, ew, dropPx * sc, { sw: 0.7, fill: "#f3f1ec" });
+    out += DRAW.tx(bx + ew + 6, by - 2, "+" + ceilH.toFixed(2),
+      { size: 5.5, mono: true });
+    out += DRAW.tx(bx + ew + 6, by + dropPx * sc + 8,
+      "+" + (ceilH - dropPx).toFixed(2), { size: 5.5, mono: true });
+
+    // the feature panel itself
+    var fz0 = pk.f.z0 * sc, fz1 = pk.f.z1 * sc;
+    var px0 = bx + (ew - ew * 0.86) / 2, pw = ew * 0.86;
+    out += DRAW.rc(px0, by + eh - fz1, pw, fz1 - fz0,
+      { sw: 1.0, fill: pk.f.kind === "slat" ? "#efe8dc" : "#eceae6" });
+    if (pk.f.kind === "slat") {
+      var n = Math.max(6, Math.round(pw / 7));
+      for (var k = 1; k < n; k++) {
+        var sx = px0 + pw * k / n;
+        out += DRAW.ln(sx, by + eh - fz1, sx, by + eh - fz0, 0.45, null, THIN);
+      }
+    } else {
+      var rows = Math.max(3, Math.round((fz1 - fz0) / 16));
+      for (var q = 1; q < rows; q++) {
+        var sy = by + eh - fz1 + (fz1 - fz0) * q / rows;
+        out += DRAW.ln(px0, sy, px0 + pw, sy, 0.45, null, THIN);
+      }
+    }
+    out += DRAW.tx(px0 + pw / 2, by + eh - fz1 - 6,
+      pk.f.code + "  " + (pk.f.kind === "slat"
+        ? t("كسوة شرائح خشبية", "Timber slat cladding")
+        : t("كسوة حجرية", "Stone cladding")),
+      { size: 5.5, anchor: "middle", rtl: true, fill: AMBER });
+
+    // skirting, which every elevation carries
+    out += DRAW.rc(bx, by + eh - 0.09 * sc, ew, 0.09 * sc, { sw: 0.5, fill: "#f6f5f2" });
+
+    // overall dimension under the wall
+    out += DRAW.dimH(bx, bx + ew, by + eh + 22, runM.toFixed(2) + " m");
+
+    out += DRAW.tx(bx, cy + 18,
+      pk.r.ar + " — " + t("الواجهة الداخلية", "internal elevation") + " " +
+      ({ n: "A", s: "B", w: "C", e: "D" }[pk.f.side]),
+      { size: 7.5, weight: 600, rtl: true });
+  });
+
+  out += DRAW.tx(60, 120 + Math.ceil(picks.length / cols) * chH + 6,
+    t("المناسيب من وجه البلاط النهائي. الأبعاد بالمتر. تُراجع المقاسات على الطبيعة قبل التصنيع.",
+      "Levels from finished floor. Dimensions in metres. Verify on site before fabrication."),
+    { size: 6, rtl: true });
+  return out;
+}
+
+/* The scheme. A designer does not pick a colour per room; they set a palette
+ * with a hierarchy - a dominant neutral, a secondary, a grounding dark, one
+ * accent - and every room is a different proportion of the same few. The hex
+ * values here are the same ones the renderer uses, so the board is not a
+ * decorative illustration: it is what gets built. */
+var SCHEME = {
+  name_ar: "نجد المعاصر", name_en: "Contemporary Najd",
+  note_ar: "لوحة محايدة دافئة مستمدة من الحجر الجيري والطين النجدي، مع خشب البلوط ولمسة زيتونية.",
+  note_en: "A warm neutral palette drawn from Najdi limestone and mud render, with oak and one olive accent.",
+  items: [
+    ["MT-01", "#edeae3", "دهان جدران مطفي", "Matt wall paint", "الأسطح السائدة", "Dominant surfaces"],
+    ["MT-02", "#d8d2c6", "بورسلين مقاس كبير ٨٠×٨٠", "Large-format porcelain 800x800", "الأرضيات", "Floors"],
+    ["MT-03", "#a98f6a", "خشب بلوط طبيعي", "Natural oak", "الشرائح والأثاث", "Slats and joinery"],
+    ["MT-04", "#6f5a3e", "خشب داكن", "Dark timber", "القواعد والأطر", "Plinths and frames"],
+    ["MT-05", "#3f5049", "قماش زيتوني", "Olive upholstery", "جلسة المجلس", "Majlis seating"],
+    ["MT-06", "#8a6b4a", "جلد بني فاتح", "Tan leather", "الوسائد المميزة", "Accent cushions"],
+    ["MT-07", "#cfc8ba", "حجر جيري مشطوف", "Honed limestone", "الجدار المميز", "Feature wall"],
+    ["MT-08", "#b9a173", "نحاس مصقول", "Brushed brass", "الإكسسوارات والإنارة", "Ironmongery and lighting"]
+  ]
+};
+
+function bodyBoard(m) {
+  var W = m.W, out = "", sc = SCHEME;
+  out += DRAW.tx(60, 96, t("لوحة الخامات والتشطيبات", "MATERIAL AND FINISH BOARD"),
+    { size: 11, weight: 600, rtl: true });
+  out += DRAW.tx(60, 116, sc.name_ar + "  ·  " + sc.name_en, { size: 8, rtl: true, fill: AMBER });
+  out += DRAW.tx(60, 134, t(sc.note_ar, sc.note_en), { size: 6.5, rtl: true, fill: THIN });
+
+  var cols = 4, sw = (W - 140) / cols, sh = 150;
+  sc.items.forEach(function (it, i) {
+    var x = 60 + (i % cols) * sw, y = 170 + Math.floor(i / cols) * sh;
+    out += DRAW.rc(x, y, sw - 26, 86, { fill: it[1], sw: 0.6 });
+    out += DRAW.tx(x, y + 102, it[0], { size: 7.5, weight: 600, mono: true, fill: AMBER });
+    out += DRAW.tx(x, y + 115, t(it[2], it[3]), { size: 6.5, rtl: true });
+    out += DRAW.tx(x, y + 127, t(it[4], it[5]), { size: 6, rtl: true, fill: THIN });
+    out += DRAW.tx(x, y + 139, it[1].toUpperCase(), { size: 5.5, mono: true, fill: THIN });
+  });
+
+  var fy = 170 + Math.ceil(sc.items.length / cols) * sh + 10;
+  out += DRAW.tx(60, fy, t("تخصيص الخامة حسب الغرفة", "MATERIAL ALLOCATION BY ROOM"),
+    { size: 8.5, weight: 600, rtl: true });
+  var alloc = [
+    ["مجلس", "Majlis", "MT-02 / MT-01 / MT-03 / MT-05"],
+    ["صالة معيشة", "Family living", "MT-02 / MT-01 / MT-07 / MT-06"],
+    ["صالة طعام", "Dining", "MT-02 / MT-01 / MT-03"],
+    ["مطبخ", "Kitchen", "MT-02 / MT-01 / MT-08"],
+    ["غرف النوم", "Bedrooms", "MT-02 / MT-01 / MT-03 / MT-06"],
+    ["الحمامات", "Bathrooms", "MT-02 / MT-07 / MT-08"]
+  ];
+  alloc.forEach(function (a, i) {
+    var yy = fy + 18 + i * 13;
+    out += DRAW.tx(60, yy, t(a[0], a[1]), { size: 6.5, rtl: true });
+    out += DRAW.tx(300, yy, a[2], { size: 6.5, mono: true, fill: THIN });
+  });
+  out += DRAW.tx(60, fy + 18 + alloc.length * 13 + 14,
+    t("تُعتمد العينات الفعلية من المورّد قبل التوريد. الألوان المعروضة تقريبية وتختلف باختلاف الشاشة والإضاءة.",
+      "Physical samples to be approved from the supplier before order. Colours shown are indicative and vary with screen and lighting."),
+    { size: 5.5, rtl: true });
+  return out;
+}
+
 function bodyFinishes(m) {
   var g = m.g, out = "", W = m.W;
   if (S.p.building_type !== "villa") {
