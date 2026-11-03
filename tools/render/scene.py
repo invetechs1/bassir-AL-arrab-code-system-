@@ -540,11 +540,12 @@ object { Palm(PALM_BX, PALM_B, 3.7, -0.12, 9) }
   finish { diffuse 0.22 specular 0.05 ambient 0 }
 }
 #declare T_StoneWall = texture {
-  pigment { granite scale 0.42
+  pigment { granite scale <0.90,0.34,0.90>
     color_map { [0.00 rgb <0.566,0.540,0.492>][0.45 rgb <0.648,0.624,0.578>]
                 [1.00 rgb <0.508,0.484,0.440>] } }
-  normal { granite 0.34 scale 0.26 }
-  finish { diffuse 0.52 specular 0.16 roughness 0.035 ambient 0 }
+  normal { granite 0.045 scale 0.55 }
+  finish { diffuse 0.50 specular 0.22 roughness 0.016
+           reflection { 0.015 } conserve_energy ambient 0 }
 }
 #declare T_Hedge = texture { pigment { rgb <0.150,0.206,0.122> }
   normal { bumps 0.75 scale 0.09 } finish { diffuse 0.56 ambient 0 } }
