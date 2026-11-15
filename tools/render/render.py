@@ -16,6 +16,19 @@ VIEWS = [
     ("bedroom2-first",  "first",  "bed2",    dict(eye=(0.87, 0.90), target=(0.18, 0.12), angle=62)),
 ]
 
+# One shot per feature wall, squared up on the panel. The camera is derived
+# from the panel itself rather than hand-placed, so these follow the geometry
+# when the plot changes instead of needing to be re-aimed.
+FEATURE_VIEWS = [
+    ("fw-majlis-ground", "ground", "majlis", {}),
+    ("fw-living-ground", "ground", "living", {}),
+    ("fw-dining-ground", "ground", "dining", {}),
+    ("fw-master-first",  "first",  "master", {}),
+    ("fw-bed4-first",    "first",  "bed4",   {}),
+    ("fw-bed2-first",    "first",  "bed2",   {}),
+    ("fw-bed3-first",    "first",  "bed3",   {}),
+]
+
 
 def main():
     ap = argparse.ArgumentParser()
@@ -23,19 +36,25 @@ def main():
     ap.add_argument("--width", type=int, default=1400)
     ap.add_argument("--height", type=int, default=900)
     ap.add_argument("--only", default=None, help="render a single view by name")
+    ap.add_argument("--features-only", action="store_true",
+                    help="render just the feature-wall views")
     ap.add_argument("--exposure", type=float, default=None,
                     help="tone-mapping exposure; omitted means meter each frame")
     args = ap.parse_args()
 
     import scene, post
     os.makedirs(args.out_dir, exist_ok=True)
-    for name, level, room, cam in VIEWS:
+    queue = ([(n, lv, rm, c, scene.camera_for) for n, lv, rm, c in VIEWS] +
+             [(n, lv, rm, c, scene.feature_camera) for n, lv, rm, c in FEATURE_VIEWS])
+    if args.features_only:
+        queue = [q for q in queue if q[4] is scene.feature_camera]
+    for name, level, room, cam, camfn in queue:
         if args.only and args.only != name:
             continue
         pov = os.path.join(args.out_dir, f"{name}.pov")
         hdr = os.path.join(args.out_dir, f"{name}.hdr")
         png = os.path.join(args.out_dir, f"render-{name}.png")
-        scene.emit(level, scene.camera_for(level, room, **cam), pov)
+        scene.emit(level, camfn(level, room, **cam), pov)
         t0 = time.time()
         # render linear HDR, then tone map: clipping to 8 bit in the renderer
         # throws away every highlight the grade needs
@@ -47,8 +66,22 @@ def main():
             print(f"{name}: FAILED in {time.time() - t0:.0f}s", flush=True)
             print(r.stderr[-800:], file=sys.stderr)
             continue
-        post.grade(hdr, png, exposure=args.exposure, temp=1.03, bloom_strength=0.09,
-                   grain_amount=0.0026, vig=0.24, contrast=1.14, ca=0.30)
+        # A feature wall is mostly high-frequency detail - battens at 46 mm,
+        # stone coursing - and lens chromatic aberration lands squarely on it,
+        # fringing every batten edge red and cyan until the wall reads as moire
+        # rather than timber. These frames are about that detail, so they get a
+        # cleaner lens and less grain.
+        feat = camfn is scene.feature_camera
+        post.grade(hdr, png, exposure=args.exposure, temp=1.03,
+                   bloom_strength=0.07 if feat else 0.09,
+                   grain_amount=0.0014 if feat else 0.0026,
+                   vig=0.18 if feat else 0.24,
+                   contrast=1.16 if feat else 1.14,
+                   ca=0.06 if feat else 0.30,
+                   # a wall of dark grooves pulls the auto-meter up and
+                   # bleaches the oak to cream; meter these lower so the
+                   # timber keeps its value
+                   meter_target=0.46 if feat else 0.60)
         print(f"{name}: ok in {time.time() - t0:.0f}s -> {png}", flush=True)
 
 

@@ -193,14 +193,14 @@ def meter(lin, target=0.60, lo=0.02, hi=6.0):
 
 
 def grade(path_in, path_out, exposure=None, temp=1.02, bloom_strength=0.09,
-          use_denoise=False,
+          use_denoise=False, meter_target=0.60,
           vig=0.26, ca=0.45, grain_amount=0.006, contrast=1.13, lift=0.004):
     from PIL import Image
     lin = read_hdr(path_in)
     if use_denoise:
         lin, _ran = denoise(lin)
     if exposure is None:                 # auto-meter unless told otherwise
-        exposure = meter(lin)
+        exposure = meter(lin, target=meter_target)
     lin = lin * exposure
     lin = white_balance(lin, temp)
     lin = bloom(lin, 1.0, bloom_strength)

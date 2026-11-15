@@ -529,11 +529,17 @@ object { Palm(-3.2, PALM_A, 4.3, 0.18, 2) }
 object { Palm(PALM_BX, PALM_B, 3.7, -0.12, 9) }
 
 // clipped hedge along the boundary, so the ground is not an empty sand plane
+#declare T_Reveal = texture {
+  pigment { rgb <0.300,0.286,0.264> }
+  finish { diffuse 0.30 specular 0.02 ambient 0 }
+}
 #declare T_Slat = texture {
   pigment { rgb <0.663,0.561,0.416> }
-  normal { bumps 0.22 scale 0.012 }
-  finish { diffuse 0.46 specular 0.26 roughness 0.012
-           reflection { 0.018 } conserve_energy ambient 0 }
+  // grain runs the length of the batten; isotropic bumps at this scale
+  // read as cork speckle rather than sawn timber
+  normal { bumps 0.16 scale <0.010,0.230,0.010> }
+  finish { diffuse 0.52 specular 0.11 roughness 0.034
+           reflection { 0.010 } conserve_energy ambient 0 }
 }
 #declare T_SlatGap = texture {
   pigment { rgb <0.118,0.094,0.070> }
@@ -692,26 +698,35 @@ def emit(level, cam, out_path, rad=""):
 
     # feature walls: one wall per room that carries the scheme
     for fw in (G[level].get("features") or []):
+        L.extend(wall_grazer(level, fw))
+        face, sign, axis_x, run0, run = feature_frame(level, fw)
+
+        def slab(out0, out1, a0, a1):
+            """A layer of the panel, `out0`..`out1` proud of the wall face."""
+            t0, t1 = sorted((face + sign * out0, face + sign * out1))
+            if axis_x:
+                return box(t0, a0, t1 - t0, a1 - a0, fw["z0"], fw["z1"])
+            return box(a0, t0, a1 - a0, t1 - t0, fw["z0"], fw["z1"])
+
         if fw["kind"] == "slat":
-            horiz = fw["w"] >= fw["d"]
-            run = fw["w"] if horiz else fw["d"]
-            L.append(f"object {{ {box(fw['x'], fw['y'], fw['w'], fw['d'], fw['z0'], fw['z1'])} "
+            # Every layer is measured out from the wall face. Built from the
+            # panel's own box instead, the backer board landed inside the
+            # partition, its front face exactly coincident with the plaster -
+            # so the renderer was free to show either, and it showed white
+            # wall through all 73 grooves. The battens only read at all
+            # because they happened to project past it.
+            L.append(f"object {{ {slab(-0.002, 0.020, run0, run0 + run)} "
                      f"texture {{ T_SlatGap }} }}")
             pitch, bat = 0.075, 0.046
             n = max(3, int(run / pitch))
             for i in range(n):
-                t0 = i * pitch + (pitch - bat) / 2
-                if t0 + bat > run:
+                t0 = run0 + i * pitch + (pitch - bat) / 2
+                if t0 + bat > run0 + run:
                     break
-                if horiz:
-                    g2 = box(fw["x"] + t0, fw["y"] - 0.022, bat, fw["d"] + 0.022,
-                             fw["z0"], fw["z1"])
-                else:
-                    g2 = box(fw["x"] - 0.022, fw["y"] + t0, fw["w"] + 0.022, bat,
-                             fw["z0"], fw["z1"])
-                L.append(f"object {{ {g2} texture {{ T_Slat }} }}")
+                L.append(f"object {{ {slab(-0.002, 0.048, t0, t0 + bat)} "
+                         f"texture {{ T_Slat }} }}")
         else:
-            L.append(f"object {{ {box(fw['x'] - 0.012, fw['y'] - 0.012, fw['w'] + 0.024, fw['d'] + 0.024, fw['z0'], fw['z1'])} "
+            L.append(f"object {{ {slab(-0.002, 0.030, run0 - 0.012, run0 + run + 0.012)} "
                      f"texture {{ T_StoneWall }} }}")
 
     # wall system with door and window voids cut out
@@ -804,6 +819,99 @@ def emit(level, cam, out_path, rad=""):
 
     return sorted(set(used_codes))
 
+def feature_frame(level, fw):
+    """Where a feature panel's visible face is, and which way the room lies.
+
+    Returns (face, sign, axis_x, run0, run): `face` is the wall surface the
+    panel is applied to and `sign` points from it into the room, so everything
+    built on the panel - backer, battens, the cove in front of them - is
+    measured outward from the plaster rather than from the slab coordinates.
+    """
+    r = next(x for x in G[level]["rooms"] if x["key"] == fw["key"])
+    if fw["w"] <= fw["d"]:                      # panel faces along x
+        thin0, thin1, run0, run = fw["x"], fw["x"] + fw["w"], fw["y"], fw["d"]
+        rt0, rt1 = r["x"], r["x"] + r["w"]
+        axis_x = True
+    else:
+        thin0, thin1, run0, run = fw["y"], fw["y"] + fw["d"], fw["x"], fw["w"]
+        rt0, rt1 = r["y"], r["y"] + r["h"]
+        axis_x = False
+    if 0.5 * (rt0 + rt1) < 0.5 * (thin0 + thin1):
+        return thin0, -1.0, axis_x, run0, run
+    return thin1, 1.0, axis_x, run0, run
+
+
+def wall_grazer(level, fw):
+    """Concealed LED washing down a feature wall, as the detail is built.
+
+    Measured off the first feature-wall frame: the panel sat at the same
+    luminance as the plaster soffit above it (0.78 against 0.78), so the wall
+    carried no more weight in the frame than the ceiling did, and the relief
+    between battens and grooves - real enough in the data, a bit over a stop -
+    was spent on nothing. A slat wall reads because it is grazed: the light
+    enters near-parallel to the face, so each batten casts its own shadow into
+    the groove beside it and the wall falls off from top to bottom. A lamp out
+    in the room would flatten exactly what the battens are there to do.
+    """
+    face, sign, axis_x, run0, run = feature_frame(level, fw)
+
+    # One continuous strip, not a row of spots. Rendered as six spotlights the
+    # wash broke into six scallops with dark wall between them and a thin
+    # streak under each lamp - the signature of point sources pretending to be
+    # a cove. An area light stretched along the run is the fixture as built,
+    # and it is also the only way the shadow each batten throws stays the same
+    # length from one end of the wall to the other.
+    lx = face + sign * 0.185
+    mid = run0 + 0.5 * run
+    px, pz = ((lx, mid) if axis_x else (mid, lx))
+    strip = run - 0.18
+    ax2 = f"<0,0,{strip:.3f}>" if axis_x else f"<{strip:.3f},0,0>"
+    ax1 = "<0.030,0,0>" if axis_x else "<0,0,0.030>"
+    n = max(12, min(28, int(round(strip / 0.26))))
+    lamp_y = fw["z1"] + 0.06
+
+    # The fascia the strip hides behind. Without it the lamp is not a grazer
+    # at all but a second room light: left open, it put more light on the
+    # ceiling soffit (2.63) than on the wall it was aimed at (1.74), and the
+    # bounce came back to fill the grooves, dropping the batten-to-groove
+    # contrast from 2.58 to 1.50 - the wash erasing the relief it was added to
+    # show. Boxing it in sends the output down the face and nowhere else,
+    # which is both why the detail is built this way and why it reads.
+    fin = face + sign * 0.225
+    f0, f1 = (fin, fin + sign * 0.018)[::1 if sign > 0 else -1]
+    top = fw["z1"] + 0.26
+    for c in (G[level].get("ceiling") or []):
+        if c.get("key") == fw["key"] and c.get("soffit"):
+            top = max(fw["z1"] + 0.10, c["soffit"] - 0.005)
+            break
+    if axis_x:
+        baffle = box(f0, run0 - 0.09, abs(f1 - f0), run + 0.18, fw["z1"] - 0.03, top)
+    else:
+        baffle = box(run0 - 0.09, f0, run + 0.18, abs(f1 - f0), fw["z1"] - 0.03, top)
+
+    return [f"object {{ {baffle} texture {{ T_Reveal }} }}",
+            f"light_source {{ <{px:.3f},{lamp_y:.3f},{pz:.3f}> "
+            f"color rgb <5.13,4.33,3.05> "
+            f"area_light {ax1}, {ax2}, 2, {n} adaptive 1 jitter "
+            f"fade_distance 2.20 fade_power 1.6 }}"]
+
+
+def _blocked(level, px, pz, h, clear=0.22, any_height=False):
+    """True if the eye is inside, or too close to, a piece of furniture.
+
+    Testing only at eye height lets the camera stand directly over a table:
+    nothing occupies 1.52 m there, but a table top 300 mm from the lens
+    still fills the bottom half of the frame as a dark slab. `any_height`
+    keeps a working distance from everything, whatever its height.
+    """
+    for f in G[level]["furn"]:
+        if (f["x"] - clear <= px <= f["x"] + f["w"] + clear and
+                f["y"] - clear <= pz <= f["y"] + f["d"] + clear and
+                (any_height or f["z"] <= h <= f["z"] + f["h"])):
+            return True
+    return False
+
+
 def camera_for(level, room_key, eye=(0.88, 0.86), target=(0.30, 0.22),
                h=1.52, th=1.05, angle=62, aperture=0.0, blur=9):
     """Camera placed by fractions of the room rect, so framing is deliberate.
@@ -815,19 +923,7 @@ def camera_for(level, room_key, eye=(0.88, 0.86), target=(0.30, 0.22),
     tx, tz = r["x"] + r["w"] * target[0], r["y"] + r["h"] * target[1]
 
     def blocked(px, pz, clear=0.22, any_height=False):
-        """True if the eye is inside, or too close to, a piece of furniture.
-
-        Testing only at eye height lets the camera stand directly over a table:
-        nothing occupies 1.52 m there, but a table top 300 mm from the lens
-        still fills the bottom half of the frame as a dark slab. `any_height`
-        keeps a working distance from everything, whatever its height.
-        """
-        for f in G[level]["furn"]:
-            if (f["x"] - clear <= px <= f["x"] + f["w"] + clear and
-                    f["y"] - clear <= pz <= f["y"] + f["d"] + clear and
-                    (any_height or f["z"] <= h <= f["z"] + f["h"])):
-                return True
-        return False
+        return _blocked(level, px, pz, h, clear, any_height)
 
     # prefer a spot with a real working distance from every piece; fall back to
     # the height test alone rather than fail in a room that is simply tight
@@ -866,3 +962,152 @@ def camera_for(level, room_key, eye=(0.88, 0.86), target=(0.30, 0.22),
            f"blur_samples {blur} confidence 0.90 variance 1/64")
     return (f"camera {{ perspective location <{ex:.2f},{h},{ez:.2f}> "
             f"look_at <{tx:.2f},{th},{tz:.2f}> angle {angle}{dof} }}")
+
+
+def feature_camera(level, room_key, h=1.47, angle_pref=62, angle_min=54,
+                   angle_max=72, clear_far=0.38, clear_end=0.40,
+                   aspect=1.60, aperture=0.0, blur=9):
+    """Camera squared up on a room's feature wall - the shot a designer takes.
+
+    The panel, not the room, sets the framing: the lens aims at the middle of
+    the panel's run at the panel's own mid-height, and the eye is placed so the
+    whole run fits. Where the room is too shallow for a centred, head-on shot,
+    the eye slides toward one end of the run rather than the lens being opened
+    past the point where straight lines start to bow: the angle a wall of
+    length L subtends is widest from directly in front of its centre
+    (2*atan(L/2d)) and narrows toward either end (atan(L/d)), so the corner is
+    what buys back the field of view. That is also where a photographer stands.
+    """
+    import math
+
+    r = next(x for x in G[level]["rooms"] if x["key"] == room_key)
+    fw = next((f for f in (G[level].get("features") or [])
+               if f["key"] == room_key), None)
+    if fw is None:
+        raise SystemExit(f"{room_key} on {level} has no feature wall")
+
+    # the panel is a thin slab: the short side is its thickness, the long side
+    # is the run we have to frame. Read the axis off the box instead of the
+    # side letter, so an n/s panel needs no special case.
+    if fw["w"] <= fw["d"]:                      # panel faces along x
+        thin0, thin1, run0, run = fw["x"], fw["x"] + fw["w"], fw["y"], fw["d"]
+        rt0, rt1 = r["x"], r["x"] + r["w"]      # room extent across the view
+        rr0, rr1 = r["y"], r["y"] + r["h"]      # room extent along the run
+        axis_x = True
+    else:                                       # panel faces along z
+        thin0, thin1, run0, run = fw["y"], fw["y"] + fw["d"], fw["x"], fw["w"]
+        rt0, rt1 = r["y"], r["y"] + r["h"]
+        rr0, rr1 = r["x"], r["x"] + r["w"]
+        axis_x = False
+
+    # which side of the panel the room is on, from the room's own centre
+    room_mid = 0.5 * (rt0 + rt1)
+    if room_mid < 0.5 * (thin0 + thin1):
+        face, sign, limit = thin0, -1.0, rt0 + clear_far
+    else:
+        face, sign, limit = thin1, 1.0, rt1 - clear_far
+    depth = abs(face - limit)
+
+    # distance that fits the run head-on at the preferred angle, capped by the
+    # room, floored so the shot never becomes a close-up of the panel
+    want = (0.5 * run) / math.tan(math.radians(angle_pref) / 2.0)
+    dist = max(min(want, depth), min(depth, 1.45))
+    target_run = run0 + 0.5 * run
+    th = 0.5 * (fw["z0"] + fw["z1"])
+
+    def place(d, run_at):
+        return ((face + sign * d, run_at) if axis_x else (run_at, face + sign * d))
+
+    def ends(d, run_at):
+        """Signed angles, off the wall normal, to the two ends of the run."""
+        return (math.atan((run0 - run_at) / d),
+                math.atan((run0 + run - run_at) / d))
+
+    def need_angle(d, run_at):
+        """Horizontal field the whole panel needs, corners and all.
+
+        Taking this from the run alone frames the wall horizontally and then
+        crops its feet: a corner out at the edge of the frame is reached along
+        a longer ray, so its depth along the view axis is shorter than the
+        standoff and its height subtends a wider angle than the same height
+        does at the centre. Shot square that slack is invisible, but from the
+        end of a long wall - the position a shallow room forces - the bottom
+        corners went out of frame while the run itself still fitted. So the
+        field is solved against the panel's eight corners in the camera's own
+        basis, the vertical converted through the frame's aspect.
+        """
+        a1, a2 = ends(d, run_at)
+        aim = run_at + d * math.tan(0.5 * (a1 + a2))
+        ex0, ez0 = place(d, run_at)
+        tx0, tz0 = (face, aim) if axis_x else (aim, face)
+        th0 = 0.5 * (fw["z0"] + fw["z1"])
+
+        fx, fy, fz = tx0 - ex0, th0 - h, tz0 - ez0
+        fl = math.sqrt(fx * fx + fy * fy + fz * fz)
+        fx, fy, fz = fx / fl, fy / fl, fz / fl
+        # right = fwd x up_world, then true up = right x fwd
+        # right = fwd x world-up, flattened; true up = right x fwd
+        rx, ry, rz = -fz, 0.0, fx
+        rl = math.hypot(rx, rz) or 1.0
+        rx, rz = rx / rl, rz / rl
+        ux = ry * fz - rz * fy
+        uy = rz * fx - rx * fz
+        uz = rx * fy - ry * fx
+
+        half = 0.0
+        for cx in (thin0, thin1):
+            for cz in (run0, run0 + run):
+                for cy in (fw["z0"], fw["z1"]):
+                    vx, vy, vz = cx - ex0, cy - h, cz - ez0
+                    depth = vx * fx + vy * fy + vz * fz
+                    if depth <= 0.05:
+                        return 999.0
+                    u = abs(vx * rx + vz * rz) / depth
+                    w = abs(vx * ux + vy * uy + vz * uz) / depth
+                    half = max(half, u, w * aspect)
+        return 2.0 * math.degrees(math.atan(half))
+
+    # walk outward from dead centre; the first position that both fits the run
+    # and stands in clear air wins, so a roomy space keeps the symmetrical shot
+    span = [0.50, 0.42, 0.58, 0.34, 0.66, 0.24, 0.76, 0.14, 0.86, 0.07, 0.93]
+    best = None
+    for d in (dist, dist * 0.88, dist * 0.76, dist * 0.64):
+        if d < 1.0:
+            continue
+        for fr in span:
+            run_at = min(max(run0 + run * fr, rr0 + clear_end), rr1 - clear_end)
+            px, pz = place(d, run_at)
+            if _blocked(level, px, pz, h, 0.34, any_height=True):
+                continue
+            need = need_angle(d, run_at)
+            fits = need <= angle_max
+            # prefer a shot that fits, then a square one, then a deep one
+            score = (0 if fits else 1, abs(fr - 0.5), -d)
+            if best is None or score < best[0]:
+                best = (score, px, pz, run_at, d, need)
+        if best is not None and best[0][0] == 0:
+            break
+    if best is None:
+        # tight room, every clear spot rejected: stand as far back as the room
+        # allows and accept whatever the furniture does to the foreground
+        run_at = min(max(target_run, rr0 + clear_end), rr1 - clear_end)
+        px, pz = place(max(dist, 1.0), run_at)
+        best = ((1, 0.0, 0.0), px, pz, run_at, max(dist, 1.0),
+                need_angle(max(dist, 1.0), run_at))
+
+    _, ex, ez, run_at, d, need = best
+
+    # Aim along the bisector of the two ends rather than at the panel's
+    # midpoint. From dead centre these are the same ray, so a square shot is
+    # unaffected; from a corner they are not, and it is the bisector that makes
+    # the whole run fit the frame - aiming at the midpoint of a wall whose far
+    # end is twice as distant as its near end throws the near end out of shot.
+    a1, a2 = ends(d, run_at)
+    aim_run = run_at + d * math.tan(0.5 * (a1 + a2))
+    angle = round(min(angle_max, max(angle_min, need * 1.03)))
+    tx, tz = (face, aim_run) if axis_x else (aim_run, face)
+    dof = ("" if aperture <= 0 else
+           f"\n  aperture {aperture:.3f} focal_point <{tx:.2f},{th:.2f},{tz:.2f}> "
+           f"blur_samples {blur} confidence 0.90 variance 1/64")
+    return (f"camera {{ perspective location <{ex:.2f},{h},{ez:.2f}> "
+            f"look_at <{tx:.2f},{th:.2f},{tz:.2f}> angle {angle}{dof} }}")
