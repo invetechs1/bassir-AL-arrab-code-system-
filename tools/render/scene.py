@@ -546,12 +546,32 @@ object { Palm(PALM_BX, PALM_B, 3.7, -0.12, 9) }
   finish { diffuse 0.22 specular 0.05 ambient 0 }
 }
 #declare T_StoneWall = texture {
-  pigment { granite scale <0.90,0.34,0.90>
-    color_map { [0.00 rgb <0.566,0.540,0.492>][0.45 rgb <0.648,0.624,0.578>]
-                [1.00 rgb <0.508,0.484,0.440>] } }
-  normal { granite 0.045 scale 0.55 }
-  finish { diffuse 0.50 specular 0.22 roughness 0.016
-           reflection { 0.015 } conserve_energy ambient 0 }
+  // Coursed, honed limestone. Two earlier attempts: a granite pattern at
+  // half-metre scale, which gave no coursing at all and read as rough
+  // render, then flat joint lines from a gradient, which read as pencil
+  // ruling on plaster because a drawn joint catches no light. Masonry is a
+  // pattern of blocks with a recessed bed between them, so the joints are
+  // cut into the surface as well as coloured - under a grazing cove that
+  // recess is what throws the shadow that makes the wall read as stone.
+  // Sized as ashlar, 920 by 450, not as the 440 by 215 running bond that
+  // came out looking like glazed metro tile: the block is what separates
+  // dressed stone from brickwork, and the joint is kept tight to match.
+  pigment {
+    brick
+      rgb <0.268,0.254,0.234>,
+      rgb <0.684,0.658,0.612>
+      brick_size <0.62,0.45,0.92>
+      mortar 0.006
+  }
+  normal {
+    average
+    normal_map {
+      [1.0 brick 0.42 brick_size <0.62,0.45,0.92> mortar 0.006]
+      [1.0 granite 0.042 scale 0.038]
+    }
+  }
+  finish { diffuse 0.54 specular 0.05 roughness 0.060
+           reflection { 0.008 } conserve_energy ambient 0 }
 }
 #declare T_Hedge = texture { pigment { rgb <0.150,0.206,0.122> }
   normal { bumps 0.75 scale 0.09 } finish { diffuse 0.56 ambient 0 } }

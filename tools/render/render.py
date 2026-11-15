@@ -81,7 +81,10 @@ def main():
                    # a wall of dark grooves pulls the auto-meter up and
                    # bleaches the oak to cream; meter these lower so the
                    # timber keeps its value
-                   meter_target=0.46 if feat else 0.60)
+                   meter_target=0.46 if feat else 0.60,
+                   # the panel is centred in frame by construction, so this
+                   # box lands on it in every feature view
+                   meter_box=(0.20, 0.20, 0.80, 0.62) if feat else None)
         print(f"{name}: ok in {time.time() - t0:.0f}s -> {png}", flush=True)
 
 

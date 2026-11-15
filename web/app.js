@@ -737,48 +737,58 @@ function planFurniture(r, m, ox, oy, opts) {
 
   } else if (r.type === "bed_master" || r.type === "bed") {
     var isM = r.type === "bed_master";
-    var bw = Math.min(isM ? 1.8 : 1.2, W * 0.5), bh = Math.min(2.0, D * 0.48);
-    var bx = (W - bw) / 2, by = pad + 0.06;
-    out += box(bx, by, bw, bh);                              // mattress
-    out += box(bx, by, bw, bh * 0.2, { fill: FURN_SOFT });   // pillow band
-    if (isM) {
-      out += box(bx + 0.06, by + 0.05, bw / 2 - 0.09, bh * 0.15, { fill: "#fff" });
-      out += box(bx + bw / 2 + 0.03, by + 0.05, bw / 2 - 0.09, bh * 0.15, { fill: "#fff" });
-    } else {
-      out += box(bx + bw * 0.2, by + 0.05, bw * 0.6, bh * 0.15, { fill: "#fff" });
+    var bf = bedFrame(r), LW = bf.LW, LD = bf.LD;
+    // u along the headboard wall, v away from it; bf.rect/bf.pt put it on
+    // whichever wall is actually free
+    function bbox(u, v, uw, vh, o) { var q = bf.rect(u, v, uw, vh); return box(q[0], q[1], q[2], q[3], o); }
+    function bln(u1, v1, u2, v2, sw) {
+      var a = bf.pt(u1, v1), b2 = bf.pt(u2, v2);
+      return ln(a[0], a[1], b2[0], b2[1], sw);
     }
-    out += ln(bx, by + bh * 0.42, bx + bw, by + bh * 0.42);  // duvet fold
-    out += tag(isM ? "bed2" : "bed1", bx + bw / 2, by + bh * 0.72);
-    var nt = Math.min(0.45, (W - bw) / 2 - pad - 0.04);
+    function btag(t, u, v) { var q = bf.pt(u, v); return tag(t, q[0], q[1]); }
+
+    var bw = Math.min(isM ? 1.8 : 1.2, LW * 0.5), bh = Math.min(2.0, LD * 0.48);
+    var bx = (LW - bw) / 2, by = pad + 0.06;
+    out += bbox(bx, by, bw, bh);                              // mattress
+    out += bbox(bx, by, bw, bh * 0.2, { fill: FURN_SOFT });   // pillow band
+    if (isM) {
+      out += bbox(bx + 0.06, by + 0.05, bw / 2 - 0.09, bh * 0.15, { fill: "#fff" });
+      out += bbox(bx + bw / 2 + 0.03, by + 0.05, bw / 2 - 0.09, bh * 0.15, { fill: "#fff" });
+    } else {
+      out += bbox(bx + bw * 0.2, by + 0.05, bw * 0.6, bh * 0.15, { fill: "#fff" });
+    }
+    out += bln(bx, by + bh * 0.42, bx + bw, by + bh * 0.42);  // duvet fold
+    out += btag(isM ? "bed2" : "bed1", bx + bw / 2, by + bh * 0.72);
+    var nt = Math.min(0.45, (LW - bw) / 2 - pad - 0.04);
     if (nt > 0.22) {
-      out += box(bx - nt - 0.05, by, nt, nt); out += box(bx + bw + 0.05, by, nt, nt);
-      out += tag("night", bx - nt / 2 - 0.05, by + nt / 2);
+      out += bbox(bx - nt - 0.05, by, nt, nt); out += bbox(bx + bw + 0.05, by, nt, nt);
+      out += btag("night", bx - nt / 2 - 0.05, by + nt / 2);
     }
     // a bed alone in a 60 m² room reads as unfurnished: the wardrobe run grows
     // with the wall it sits on, and a large room earns a rug and a chair
-    var bigBed = W * D >= 26;
-    var ww = Math.max(1.6, Math.min(bigBed ? 3.6 : 2.0, W - 2 * pad));
-    var wd = Math.min(0.65, D * 0.15);
+    var bigBed = LW * LD >= 26;
+    var ww = Math.max(1.6, Math.min(bigBed ? 3.6 : 2.0, LW - 2 * pad));
+    var wd = Math.min(0.65, LD * 0.15);
     if (bigBed) {
-      var brw = Math.min(W - 2 * pad - 0.2, bw + 2.2), brh = Math.min(D * 0.42, bh + 1.0);
-      out += box((W - brw) / 2, by - 0.25, brw, brh, { fill: FURN_SOFT });
-      out += tag("rug", (W - brw) / 2 + 0.4, by - 0.25 + 0.3);
+      var brw = Math.min(LW - 2 * pad - 0.2, bw + 2.2), brh = Math.min(LD * 0.42, bh + 1.0);
+      out += bbox((LW - brw) / 2, by - 0.25, brw, brh, { fill: FURN_SOFT });
+      out += btag("rug", (LW - brw) / 2 + 0.4, by - 0.25 + 0.3);
     }
-    out += box((W - ww) / 2, D - pad - wd, ww, wd);
-    out += ln((W - ww) / 2, D - pad - wd * 0.7, (W + ww) / 2, D - pad - wd * 0.7);
+    out += bbox((LW - ww) / 2, LD - pad - wd, ww, wd);
+    out += bln((LW - ww) / 2, LD - pad - wd * 0.7, (LW + ww) / 2, LD - pad - wd * 0.7);
     var leaves = Math.max(3, Math.round(ww / 0.6));
-    for (var k2 = 1; k2 < leaves; k2++) { out += ln((W - ww) / 2 + ww * k2 / leaves, D - pad - wd, (W - ww) / 2 + ww * k2 / leaves, D - pad); }
-    out += tag("wardrobe", W / 2, D - pad - wd / 2);
+    for (var k2 = 1; k2 < leaves; k2++) { out += bln((LW - ww) / 2 + ww * k2 / leaves, LD - pad - wd, (LW - ww) / 2 + ww * k2 / leaves, LD - pad); }
+    out += btag("wardrobe", LW / 2, LD - pad - wd / 2);
     if (bigBed) {
       var rc = 0.8;
-      out += box(pad, D * 0.52, rc, rc);
-      out += ln(pad, D * 0.52, pad, D * 0.52 + rc);
-      out += tag("armchair", pad + rc / 2, D * 0.52 + rc / 2);
+      out += bbox(pad, LD * 0.52, rc, rc);
+      out += bln(pad, LD * 0.52, pad, LD * 0.52 + rc);
+      out += btag("armchair", pad + rc / 2, LD * 0.52 + rc / 2);
     }
-    if (!isM && W > 2.8) {
-      var dk = Math.min(1.0, W * 0.35);
-      out += box(pad, D * 0.52, dk, Math.min(0.55, D * 0.13));
-      out += tag("desk", pad + dk / 2, D * 0.52 + 0.2);
+    if (!isM && LW > 2.8) {
+      var dk = Math.min(1.0, LW * 0.35);
+      out += bbox(pad, LD * 0.52, dk, Math.min(0.55, LD * 0.13));
+      out += btag("desk", pad + dk / 2, LD * 0.52 + 0.2);
     }
 
   } else if (r.type === "bath" || r.type === "wc") {
@@ -1106,6 +1116,48 @@ function ceilingScheme(level, W, D, ceilH) {
  * bed or a majlis run, stone behind the television. One per room, on the
  * wall the room is actually looked at from.
  */
+// Which wall a bedroom's headboard stands against, and the frame that puts it
+// there. The bed used to be pinned to the north wall of every room. In all
+// four bedrooms of a 500 m2 plot that wall carries either a window or the
+// door - you cannot put a headboard across either - and it is never the wall
+// the feature panel lands on, so the slat wall ended up facing an empty floor
+// while the bed sat under a window. Both now follow the same rule, the one
+// free wall, so the panel is behind the bed where a headboard wall belongs.
+//
+// Furniture is laid out in a local frame: u runs along the headboard wall, v
+// away from it, with the bed at v = 0. `rect` maps a local box to the room
+// and `pt` a local point, swapping the extents for the rotated walls.
+function bedFrame(r) {
+  var busy = {};
+  (r.win || []).forEach(function (w) { busy[w.side] = true; });
+  if (r.door) { busy[r.door.side] = true; }
+  var head = null, bestRun = 0;
+  ["n", "s", "w", "e"].forEach(function (side) {
+    if (busy[side]) { return; }
+    var run = (side === "n" || side === "s") ? r.w : r.h;
+    if (run > bestRun) { bestRun = run; head = side; }
+  });
+  if (!head) { head = "n"; }                 // no free wall: leave it as it was
+  var flip = (head === "n" || head === "s");
+  return {
+    side: head,
+    LW: flip ? r.w : r.h,                    // along the headboard wall
+    LD: flip ? r.h : r.w,                    // away from it
+    rect: function (u, v, uw, vh) {
+      if (head === "n") { return [u, v, uw, vh]; }
+      if (head === "s") { return [r.w - u - uw, r.h - v - vh, uw, vh]; }
+      if (head === "w") { return [v, u, vh, uw]; }
+      return [r.w - v - vh, u, vh, uw];
+    },
+    pt: function (u, v) {
+      if (head === "n") { return [u, v]; }
+      if (head === "s") { return [r.w - u, r.h - v]; }
+      if (head === "w") { return [v, u]; }
+      return [r.w - v, u];
+    }
+  };
+}
+
 function featureWalls(level, W, D, ceilH) {
   var out = [];
   villaRooms(level, W, D).forEach(function (r) {
@@ -1231,23 +1283,29 @@ function villaFurnitureSolids(level, W, D) {
 
     } else if (r.type === "bed_master" || r.type === "bed") {
       var isM = r.type === "bed_master";
-      var bw = Math.min(isM ? 1.8 : 1.2, w * 0.5), bh = Math.min(2.0, d * 0.48);
-      var bx = (w - bw) / 2, by = pad + 0.06;
-      B(bx, by, 0, bw, bh, 0.50, "soft");
-      B(bx, by, 0.50, bw, bh * 0.20, 0.12, "white");
-      B(bx, by - 0.08, 0, bw, 0.08, 0.95, "wood");
-      var nt = Math.min(0.45, (w - bw) / 2 - pad - 0.04);
-      if (nt > 0.22) { B(bx - nt - 0.05, by, 0, nt, nt, 0.50, "wood"); B(bx + bw + 0.05, by, 0, nt, nt, 0.50, "wood"); }
-      var bigBed = w * d >= 26;
-      var ww = Math.max(1.6, Math.min(bigBed ? 3.6 : 2.0, w - 2 * pad));
-      var wd = Math.min(0.65, d * 0.15);
-      if (bigBed) {
-        var brw = Math.min(w - 2 * pad - 0.2, bw + 2.2), brh = Math.min(d * 0.42, bh + 1.0);
-        B((w - brw) / 2, by - 0.25, 0, brw, brh, 0.02, "green");
+      // same local frame as the plan, so the model and the drawing agree
+      var bf = bedFrame(r), LW = bf.LW, LD = bf.LD;
+      function BB(u, v, z, uw, vh, bh2, k) {
+        var q = bf.rect(u, v, uw, vh);
+        B(q[0], q[1], z, q[2], q[3], bh2, k);
       }
-      B((w - ww) / 2, d - pad - wd, 0, ww, wd, 2.00, "wood");
-      if (bigBed) { B(pad, d * 0.52, 0, 0.8, 0.8, 0.45, "soft"); }
-      else if (!isM && w > 2.8) { var dk = Math.min(1.0, w * 0.35); B(pad, d * 0.52, 0, dk, Math.min(0.55, d * 0.13), 0.75, "wood"); }
+      var bw = Math.min(isM ? 1.8 : 1.2, LW * 0.5), bh = Math.min(2.0, LD * 0.48);
+      var bx = (LW - bw) / 2, by = pad + 0.06;
+      BB(bx, by, 0, bw, bh, 0.50, "soft");
+      BB(bx, by, 0.50, bw, bh * 0.20, 0.12, "white");
+      BB(bx, by - 0.08, 0, bw, 0.08, 0.95, "wood");
+      var nt = Math.min(0.45, (LW - bw) / 2 - pad - 0.04);
+      if (nt > 0.22) { BB(bx - nt - 0.05, by, 0, nt, nt, 0.50, "wood"); BB(bx + bw + 0.05, by, 0, nt, nt, 0.50, "wood"); }
+      var bigBed = LW * LD >= 26;
+      var ww = Math.max(1.6, Math.min(bigBed ? 3.6 : 2.0, LW - 2 * pad));
+      var wd = Math.min(0.65, LD * 0.15);
+      if (bigBed) {
+        var brw = Math.min(LW - 2 * pad - 0.2, bw + 2.2), brh = Math.min(LD * 0.42, bh + 1.0);
+        BB((LW - brw) / 2, by - 0.25, 0, brw, brh, 0.02, "green");
+      }
+      BB((LW - ww) / 2, LD - pad - wd, 0, ww, wd, 2.00, "wood");
+      if (bigBed) { BB(pad, LD * 0.52, 0, 0.8, 0.8, 0.45, "soft"); }
+      else if (!isM && LW > 2.8) { var dk = Math.min(1.0, LW * 0.35); BB(pad, LD * 0.52, 0, dk, Math.min(0.55, LD * 0.13), 0.75, "wood"); }
 
     } else if (r.type === "bath" || r.type === "wc") {
       var bs = Math.min(0.40, w * 0.26, d * 0.2);

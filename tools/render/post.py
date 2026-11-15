@@ -193,14 +193,25 @@ def meter(lin, target=0.60, lo=0.02, hi=6.0):
 
 
 def grade(path_in, path_out, exposure=None, temp=1.02, bloom_strength=0.09,
-          use_denoise=False, meter_target=0.60,
+          use_denoise=False, meter_target=0.60, meter_box=None,
           vig=0.26, ca=0.45, grain_amount=0.006, contrast=1.13, lift=0.004):
     from PIL import Image
     lin = read_hdr(path_in)
     if use_denoise:
         lin, _ran = denoise(lin)
     if exposure is None:                 # auto-meter unless told otherwise
-        exposure = meter(lin, target=meter_target)
+        # Metering the whole frame exposes for whatever happens to fill it.
+        # Two shots of the same wall, one with a dark tiled floor across the
+        # bottom third and one without, came back a stop apart - the floor
+        # moved the median, so the subject moved with it. `meter_box` meters
+        # on the subject and applies the result to the whole frame.
+        sub = lin
+        if meter_box:
+            h, w = lin.shape[:2]
+            x0, y0, x1, y1 = meter_box
+            sub = lin[int(y0 * h):max(int(y1 * h), int(y0 * h) + 1),
+                      int(x0 * w):max(int(x1 * w), int(x0 * w) + 1)]
+        exposure = meter(sub, target=meter_target)
     lin = lin * exposure
     lin = white_balance(lin, temp)
     lin = bloom(lin, 1.0, bloom_strength)
