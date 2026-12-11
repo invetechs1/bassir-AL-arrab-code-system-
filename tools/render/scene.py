@@ -782,7 +782,14 @@ def emit(level, cam, out_path, rad=""):
                                      (ctr[0], ctr[1] - 99)) if code.startswith("BED") else None
                 pieces = list(pieces) + dress(code, b, rr, fc, hd)
             for geo, tex in pieces:
-                if geo:
+                if not geo:
+                    continue
+                if tex == "M_Bulb":
+                    obj, lit = emit_bulb(geo)
+                    L.append(obj)
+                    if lit:
+                        L.append(lit)
+                else:
                     L.append(f"object {{ {geo} texture {{ {tex} }} }}")
             continue
         tex = TEX.get(b["kind"], "T_Wall")
@@ -795,7 +802,14 @@ def emit(level, cam, out_path, rad=""):
     m = re.search(r"location <([-\d.]+),([-\d.]+),([-\d.]+)>", cam)
     eye_xz = (float(m.group(1)), float(m.group(3))) if m else None
     for geo, tex in corner_props(level, rooms, G[level]["furn"], eye_xz):
-        if geo:
+        if not geo:
+            continue
+        if tex == "M_Bulb":
+            obj, lit = emit_bulb(geo)
+            L.append(obj)
+            if lit:
+                L.append(lit)
+        else:
             L.append(f"object {{ {geo} texture {{ {tex} }} }}")
 
     # portal lights sitting in the window openings
@@ -813,8 +827,14 @@ def emit(level, cam, out_path, rad=""):
                  f"  area_light {a1}, {a2}, 5, 5 }}")
 
     for geo, tex, code in dressing(level, eye_xz):
-        L.append(f"object {{ {geo} texture {{ {tex} }} }}")
         used_codes.append(code)
+        if tex == "M_Bulb":
+            obj, lit = emit_bulb(geo)
+            L.append(obj)
+            if lit:
+                L.append(lit)
+        else:
+            L.append(f"object {{ {geo} texture {{ {tex} }} }}")
 
     # pendant bodies come from the shared dressing; the lamp inside each one
     # is POV-Ray's own
@@ -822,8 +842,11 @@ def emit(level, cam, out_path, rad=""):
         for geo, tex in LIB.pendant(cx, cy, CEIL):
             L.append(f"object {{ {geo} texture {{ {tex} }} }}")
         used_codes.append("LGT-903")
-        L.append(f"light_source {{ <{cx:.2f},{CEIL-0.78:.2f},{cy:.2f}> color rgb <0.44,0.40,0.35>\n"
-                 f"  area_light <0.22,0,0>, <0,0,0.22>, 5, 5 circular orient }}")
+        for geo, tex in LIB.pendant(cx, cy, CEIL):
+            if tex == "M_Bulb":
+                _obj, lit = emit_bulb(geo)
+                if lit:
+                    L.append(lit)
 
     # ceiling downlights, one per room
     for r in rooms:
@@ -838,6 +861,52 @@ def emit(level, cam, out_path, rad=""):
     open(out_path, "w").write("\n".join(L) + "\n")
 
     return sorted(set(used_codes))
+
+_BULB_RE = re.compile(
+    r"sphere \{ <0,0,0>, ([0-9.]+) scale <[^>]*> translate "
+    r"<(-?[0-9.]+),(-?[0-9.]+),(-?[0-9.]+)> \}")
+
+
+def emit_bulb(geo, power=1.0):
+    """The bulb object and its light, as a pair.
+
+    The glass has to be `no_shadow`. A light placed at the centre of the bulb
+    sits inside the bulb's own geometry, and an opaque sphere around a lamp
+    stops every ray it casts: the first attempt lit the room with exactly
+    nothing, eight lamps contributing 0.000.
+    """
+    lit = bulb_light(geo, power)
+    obj = f"object {{ {geo} texture {{ M_Bulb }} no_shadow }}"
+    return obj, lit
+
+
+def bulb_light(geo, power=1.0):
+    """Make a bulb emit, taking its position from the bulb itself.
+
+    Every lamp in the library already carries an `M_Bulb` sphere, and until
+    now that sphere was scenery: the bedside lamps, the floor lamps and the
+    pendants were modelled, shaded and lit nothing at all. The only artificial
+    light in a room was a ceiling downlight at a thirtieth of the cove's
+    output, so interiors were lit by daylight alone and read as daylight
+    alone - no warm pools, no falloff, none of the layering that says someone
+    lives here.
+
+    Reading the position back out of the bulb's own geometry means a lamp
+    lights by virtue of being a lamp. Add one anywhere, in any room, and it
+    illuminates; nothing has to be registered in a second place and kept in
+    step. Output scales with the bulb's area, so the larger pendant globe
+    reads brighter than a bedside bulb without anyone choosing a number twice.
+    """
+    m = _BULB_RE.search(geo)
+    if m is None:
+        return None
+    r, x, y, z = (float(v) for v in m.groups())
+    k = power * (r / 0.040) ** 2
+    return (f"light_source {{ <{x:.3f},{y:.3f},{z:.3f}> "
+            f"color rgb <{2.05 * k:.3f},{1.63 * k:.3f},{1.12 * k:.3f}> "
+            f"area_light <0.045,0,0>, <0,0,0.045>, 3, 3 circular orient adaptive 1 "
+            f"fade_distance 0.70 fade_power 2 }}")
+
 
 def feature_frame(level, fw):
     """Where a feature panel's visible face is, and which way the room lies.

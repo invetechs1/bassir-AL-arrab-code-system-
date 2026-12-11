@@ -194,6 +194,7 @@ def meter(lin, target=0.60, lo=0.02, hi=6.0):
 
 def grade(path_in, path_out, exposure=None, temp=1.02, bloom_strength=0.09,
           use_denoise=False, meter_target=0.60, meter_box=None,
+          dof_depth=None, dof_strength=0.60,
           vig=0.26, ca=0.45, grain_amount=0.006, contrast=1.13, lift=0.004):
     from PIL import Image
     lin = read_hdr(path_in)
@@ -213,6 +214,11 @@ def grade(path_in, path_out, exposure=None, temp=1.02, bloom_strength=0.09,
                       int(x0 * w):max(int(x1 * w), int(x0 * w) + 1)]
         exposure = meter(sub, target=meter_target)
     lin = lin * exposure
+    # Defocus belongs in linear light, before the tone curve: a highlight
+    # spread by a real lens carries its full energy into the blur, which is
+    # what makes a defocused specular bloom instead of turning grey.
+    if dof_depth is not None:
+        lin = depth_of_field(lin, dof_depth, strength=dof_strength, levels=2)
     lin = white_balance(lin, temp)
     lin = bloom(lin, 1.0, bloom_strength)
     img = aces(lin)
@@ -225,3 +231,70 @@ def grade(path_in, path_out, exposure=None, temp=1.02, bloom_strength=0.09,
     out = (np.clip(srgb(img), 0, 1) * 255.0 + 0.5).astype(np.uint8)
     Image.fromarray(out, "RGB").save(path_out, quality=96)
     return path_out
+
+
+def depth_of_field(img, depth, focus=None, strength=0.055, levels=4):
+    """Defocus by distance, using the depth pass instead of the ray tracer.
+
+    POV-Ray can do this properly, by firing a fan of rays through a finite
+    aperture - and it costs what that implies. At f/8-ish with thirteen blur
+    samples a feature frame went from thirteen minutes to over forty, which
+    across a dozen frames in a set is most of a working day for an effect the
+    client would describe as "slightly soft at the front".
+
+    The depth pass already states, per pixel, how far away the geometry is,
+    and it renders in under a second because it traces no light. Circle of
+    confusion grows with distance from the focal plane, so blending a small
+    stack of progressively blurred copies by that distance gives the same
+    cue for the cost of a few array operations. It is not a true lens - it
+    cannot see what is hidden behind a foreground edge, so it will not bleed
+    a background across one the way real bokeh does - but at the depth an
+    interior is shot, that difference does not show.
+    """
+    import numpy as np
+
+    a = np.asarray(img, dtype=np.float64)
+    d = np.asarray(depth, dtype=np.float64)
+    if d.ndim == 3:
+        d = d[..., 0]
+    if d.shape != a.shape[:2]:
+        raise ValueError(f"depth {d.shape} does not match image {a.shape[:2]}")
+
+    lo, hi = float(d.min()), float(d.max())
+    if hi - lo < 1e-9:
+        return a
+    dn = (d - lo) / (hi - lo)
+    if focus is None:
+        # focus where the subject is: the median depth over the middle of the
+        # frame, which for these views is the wall the camera was aimed at
+        h, w = dn.shape
+        focus = float(np.median(dn[int(0.25 * h):int(0.75 * h),
+                                   int(0.30 * w):int(0.70 * w)]))
+    coc = np.clip(np.abs(dn - focus) / max(strength, 1e-6), 0.0, 1.0)
+
+    def blur(x):
+        k = np.array([0.25, 0.5, 0.25])
+        for axis in (0, 1):
+            x = (k[0] * np.roll(x, -1, axis=axis) + k[1] * x
+                 + k[2] * np.roll(x, 1, axis=axis))
+        return x
+
+    stack, cur = [a], a
+    for _ in range(levels):
+        for _ in range(2):
+            cur = blur(cur)
+        stack.append(cur)
+
+    # blend between neighbouring levels so the transition has no visible step
+    t = coc * (len(stack) - 1)
+    i0 = np.floor(t).astype(int)
+    i0 = np.clip(i0, 0, len(stack) - 2)
+    f = (t - i0)[..., None] if a.ndim == 3 else (t - i0)
+    out = np.zeros_like(a)
+    for i in range(len(stack) - 1):
+        m = (i0 == i)
+        if not m.any():
+            continue
+        sel = m[..., None] if a.ndim == 3 else m
+        out = np.where(sel, stack[i] * (1 - f) + stack[i + 1] * f, out)
+    return out

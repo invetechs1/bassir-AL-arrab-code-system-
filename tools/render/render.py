@@ -56,6 +56,29 @@ def main():
         png = os.path.join(args.out_dir, f"render-{name}.png")
         scene.emit(level, camfn(level, room, **cam), pov)
         t0 = time.time()
+
+        # The depth pass costs about a second, because it traces no light,
+        # and it is what pays for defocus. Asking POV-Ray for a real aperture
+        # instead took one feature frame from thirteen minutes to over forty.
+        depth = None
+        try:
+            import depthpass
+            dpov = os.path.join(args.out_dir, f"{name}-depth.pov")
+            dhdr = os.path.join(args.out_dir, f"{name}-depth.hdr")
+            with open(pov) as fh:
+                open(dpov, "w").write(depthpass.to_depth(fh.read()))
+            dr = subprocess.run(["povray", f"+I{dpov}", f"+O{dhdr}",
+                                 f"+W{args.width}", f"+H{args.height}",
+                                 "+A0.3", "-D", "+Q9", "+FH"],
+                                capture_output=True, text=True)
+            if dr.returncode == 0:
+                depth = post.read_hdr(dhdr)[..., 0]
+            else:
+                print(f"{name}: depth pass failed, rendering without defocus",
+                      flush=True)
+        except Exception as exc:                      # depth is an extra, not a gate
+            print(f"{name}: no depth pass ({exc})", flush=True)
+
         # render linear HDR, then tone map: clipping to 8 bit in the renderer
         # throws away every highlight the grade needs
         r = subprocess.run(["povray", f"+I{pov}", f"+O{hdr}",
@@ -84,7 +107,8 @@ def main():
                    meter_target=0.46 if feat else 0.60,
                    # the panel is centred in frame by construction, so this
                    # box lands on it in every feature view
-                   meter_box=(0.20, 0.20, 0.80, 0.62) if feat else None)
+                   meter_box=(0.20, 0.20, 0.80, 0.62) if feat else None,
+                   dof_depth=depth, dof_strength=0.60)
         print(f"{name}: ok in {time.time() - t0:.0f}s -> {png}", flush=True)
 
 
